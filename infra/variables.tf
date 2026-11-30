@@ -9,3 +9,9 @@ variable "patient_healthy" {
   type        = bool
   default     = true
 }
+
+variable "bedrock_model_id" {
+  description = "The Claude inference profile the responder calls"
+  type        = string
+  default     = "us.anthropic.claude-haiku-4-5-20251001-v1:0"
+}

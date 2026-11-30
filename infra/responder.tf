@@ -36,6 +36,7 @@ resource "aws_lambda_function" "responder" {
   environment {
     variables = {
       TOPIC_ARN = aws_sns_topic.alerts.arn
+      MODEL_ID  = var.bedrock_model_id
     }
   }
 
@@ -60,6 +61,14 @@ data "aws_iam_policy_document" "responder_permissions" {
   statement {
     actions   = ["route53:GetHealthCheckLastFailureReason"]
     resources = ["arn:aws:route53:::healthcheck/${aws_route53_health_check.patient.id}"]
+  }
+
+  statement {
+    actions = ["bedrock:InvokeModel"]
+    resources = [
+      "arn:aws:bedrock:us-east-1:${data.aws_caller_identity.current.account_id}:inference-profile/${var.bedrock_model_id}",
+      "arn:aws:bedrock:*::foundation-model/${trimprefix(var.bedrock_model_id, "us.")}",
+    ]
   }
 }
 
