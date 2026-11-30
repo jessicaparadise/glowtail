@@ -3,3 +3,9 @@ variable "alert_email" {
   type        = string
   default     = "jessica.paradise@protonmail.com"
 }
+
+variable "patient_healthy" {
+  description = "Set to false to make the patient's /health page fail"
+  type        = bool
+  default     = true
+}

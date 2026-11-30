@@ -45,5 +45,35 @@ resource "aws_lambda_function" "patient" {
   filename         = data.archive_file.patient.output_path
   source_code_hash = data.archive_file.patient.output_base64sha256
 
+  environment {
+    variables = {
+      HEALTHY = var.patient_healthy ? "true" : "false"
+    }
+  }
+
   depends_on = [aws_cloudwatch_log_group.patient]
+}
+
+# The patient's public web address
+resource "aws_lambda_function_url" "patient" {
+  function_name      = aws_lambda_function.patient.function_name
+  authorization_type = "NONE"
+}
+
+# Public URLs need two permissions: one to use the URL...
+resource "aws_lambda_permission" "patient_url" {
+  statement_id           = "AllowPublicFunctionUrl"
+  action                 = "lambda:InvokeFunctionUrl"
+  function_name          = aws_lambda_function.patient.function_name
+  principal              = "*"
+  function_url_auth_type = "NONE"
+}
+
+# ...and one to run the function, but only when called through that URL
+resource "aws_lambda_permission" "patient_url_invoke" {
+  statement_id             = "AllowInvokeViaFunctionUrl"
+  action                   = "lambda:InvokeFunction"
+  function_name            = aws_lambda_function.patient.function_name
+  principal                = "*"
+  invoked_via_function_url = true
 }
