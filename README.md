@@ -4,7 +4,7 @@
 
 It catches trouble two ways: from **inside** (the code throws an error) and from **outside** (a Route 53 health check can't reach the app, the way a real user would notice).
 
-> **Status:** 🚧 In progress. The core loop works end to end: break the patient, and the error logs land in my inbox within about two minutes. Next up: a Route 53 health check, then Claude. See [Progress](#progress).
+> **Status:** ✅ Working end to end. Break the patient from the inside or the outside, and a scrubbed, Claude-written incident summary lands in my inbox within about two minutes. Still to do: measure the cost per incident and record a demo. See [Progress](#progress).
 
 ## Why Glowtail?
 
@@ -36,16 +36,25 @@ If Claude is ever unavailable, Glowtail still sends the raw evidence. The respon
 | DNS & health checks | Amazon Route 53 health checks |
 | Events | Amazon EventBridge |
 | Notifications | Amazon SNS |
-| AI | Claude on Amazon Bedrock |
+| AI | Claude Haiku 4.5 on Amazon Bedrock (US cross-region inference profile) |
 | Security | Least-privilege IAM, log scrubbing before AI |
 
 ## Demo
 
-Breaking the patient on purpose. A couple of minutes later, this lands in my inbox:
+### From the inside: the patient throws an error
 
-<img src="docs/demo-email.png" alt="Glowtail alert email showing the alarm name, the failing function, why the alarm fired, and the patient's latest error logs with tracebacks" width="420">
+The patient crashes and leaks a (fake) AWS key and password into its logs. Two minutes later, this lands in my inbox:
 
-The alarm name, the function that broke, why the alarm fired, and the exact error and line of code. No digging through the console.
+<img src="docs/demo-claude-summary.png" alt="Glowtail alert email. Claude's summary on top says what broke, that the evidence is not enough to name a root cause, and to check handler.py line 16. Below it, the raw error log shows the leaked key and password replaced with REDACTED placeholders.">
+
+- **Claude's summary on top:** what broke, the likely cause, and where to look first. When the evidence isn't enough, it says so instead of guessing.
+- **The raw evidence below,** with the key and password replaced by `[REDACTED]` placeholders. The secrets never reached Claude or my inbox.
+
+### From the outside: the health check fails
+
+The patient's `/health` page starts returning 500 without ever throwing an error, so the error alarm stays quiet. Route 53 catches it from checkers around the world:
+
+<img src="docs/demo-health-check.png" alt="Glowtail alert email for the Route 53 health check alarm, listing HTTP 500 failures reported by health checkers in us-west-1, ap-northeast-1, sa-east-1 and eu-west-1" width="420">
 
 ## Progress
 
@@ -65,15 +74,20 @@ The alarm name, the function that broke, why the alarm fired, and the exact erro
 - [x] Pulls that function's latest error logs from CloudWatch Logs
 - [x] Emails them through SNS, with least-privilege access to one log group and one topic
 
-**Phase 4: DNS health check**
-- [ ] Patient gets a public `/health` URL with a "broken" switch
-- [ ] Route 53 health check + CloudWatch alarm on its status
-- [ ] Responder tells the two alarms apart and reports the health check's failure reason
+**Phase 4: DNS health check** ✅
+- [x] Patient gets a public `/health` URL (Lambda Function URL) with an on/off switch in Terraform
+- [x] Route 53 health check + CloudWatch alarm on its `HealthCheckStatus` metric
+- [x] Responder tells the two alarms apart and reports what each health checker saw
 
-**Phase 5: Add Claude**
-- [ ] Claude on Bedrock summarizes what broke
-- [ ] Secret scrubbing before logs leave the responder
-- [ ] Fallback to raw evidence if Bedrock fails or times out
+**Phase 5: Add Claude** ✅
+- [x] Claude on Bedrock summarizes what broke, the likely cause, and where to look first
+- [x] Secret scrubbing (AWS keys, passwords, tokens, emails) before anything leaves the responder
+- [x] Short timeout with one retry, and a fallback to raw evidence if Bedrock fails
+- [x] Pipeline runs queue instead of colliding on the state lock
+
+**Still to do**
+- [ ] Measure the cost per incident
+- [ ] Record a short demo
 
 ## Repo layout
 
@@ -82,15 +96,17 @@ glowtail/
 ├── bootstrap/            # Built once from a laptop: state bucket, budget, GitHub OIDC role
 ├── infra/                # Built only by the pipeline
 │   ├── main.tf           #   providers, S3 backend, default tags
-│   ├── variables.tf      #   inputs, like the alert email
-│   ├── patient.tf        #   patient Lambda, its role, and its log group
-│   ├── alarms.tf         #   CloudWatch alarms
+│   ├── variables.tf      #   inputs: alert email, health switch, Claude model
+│   ├── outputs.tf        #   the patient's /health URL
+│   ├── patient.tf        #   patient Lambda, its role, log group, and public URL
+│   ├── healthcheck.tf    #   Route 53 health check on /health
+│   ├── alarms.tf         #   CloudWatch alarms: errors and health check
 │   ├── events.tf         #   EventBridge rule, target, and invoke permission
 │   ├── responder.tf      #   responder Lambda, its role, and its permissions
 │   └── sns.tf            #   alert topic and email subscription
 ├── lambdas/
 │   ├── patient/          # The function we break on purpose
-│   └── responder/        # Reads the alarm, pulls the logs, sends the email
+│   └── responder/        # Reads the alarm, gathers evidence, scrubs it, asks Claude, sends the email
 ├── docs/                 # Screenshots
 └── .github/workflows/    # Plan on pull request, apply on merge to main
 ```
@@ -104,16 +120,20 @@ glowtail/
 - **One responder, many alarms.** A single EventBridge rule feeds one responder, which reads the alarm and decides what evidence to gather. The responder finds the failing function from the alarm event itself, so nothing is hard-coded.
 - **Decoupled alerts.** The responder only publishes to an SNS topic. Who gets notified (email today, maybe Slack later) is a subscription change, not a code change.
 - **Bootstrap vs. infra.** The state bucket and the pipeline's own role can't be built by the pipeline (chicken and egg), so they live in `bootstrap/` and are applied once by hand. Everything else lives in `infra/` and only changes through a pull request.
-- **Least privilege.** Each piece can only touch what it needs. The patient can only write its own logs. The responder can read one log group and publish to one topic, and only one EventBridge rule is allowed to invoke it.
+- **Least privilege.** Each piece can only touch what it needs. The patient can only write its own logs. The responder can read one log group, read one health check's failure reason, call one Claude model, and publish to one topic, and only one EventBridge rule is allowed to invoke it.
 - **Short log retention.** Log groups are created by Terraform with 7-day retention, instead of letting Lambda create them with logs kept forever.
-- **Scrub before AI.** Logs can hold keys, tokens, and emails. Those get masked before anything is sent to Claude.
-- **Fail safe.** If the AI step fails, you still get the raw evidence.
+- **Scrub before AI.** Logs can hold keys, tokens, and emails. Those get masked before anything is sent to Claude, and the email only ever contains the scrubbed version.
+- **Grounded summaries.** The prompt tells Claude to use only the evidence and to say so when it can't tell, instead of inventing a cause.
+- **Fail safe.** Claude gets a 10-second timeout and one retry. If it still fails, you get the raw evidence anyway. This fallback caught a real Bedrock failure during testing.
+- **Swappable model.** The Claude model ID is a Terraform variable, so moving to a newer model is a one-line pull request.
+- **Switches live in code.** The patient's health switch is a Terraform variable, flipped through a pull request, not the console. Changing it by hand would cause drift that the next pipeline run quietly undoes.
+- **Runs wait in line.** A `concurrency` group in the workflow makes a second run wait for the first, instead of failing on the state lock.
 
 ## Cost
 
 Glowtail is built to run cheap. Almost everything is serverless and only runs when an alarm fires. The one exception is the Route 53 health check, which has a small monthly fee, so it gets destroyed with Terraform between demos. The rough cost per incident (including the Claude call) will be listed here once measured.
 
-## What I learned so far
+## What I learned
 
 - **Terraform state and bootstrapping.** Why state belongs in S3 with locking, and how to build the bucket that holds Terraform's own state by applying locally first, then migrating.
 - **OIDC beats access keys.** GitHub hands each run a short-lived signed token; AWS only accepts it from this repo's `main` branch or pull requests.
@@ -125,6 +145,11 @@ Glowtail is built to run cheap. Almost everything is serverless and only runs wh
 - **Read the event.** The alarm event already says which function broke and why. The responder uses that instead of guessing.
 - **A green PR isn't a finished deploy.** One apply failed after merging: the plan didn't know the new SNS topic's ARN yet, and the AWS provider errored mid-apply. The responder kept running old code. I caught it because the expected "Sent alert" log line was missing, found the failed run on `main`, and re-ran it once the topic existed. Now I always check the `main` run after merging.
 - **Confirm the subscription.** SNS email subscriptions stay "PendingConfirmation" until you click the link, and alerts sent before that are dropped.
+- **Inside vs. outside checks.** With the health switch off, the patient returned 500s without throwing an error. The error alarm stayed OK the whole time, and only the Route 53 health check caught it.
+- **Public Lambda URLs need two permissions.** `lambda:InvokeFunctionUrl` to use the URL, and `lambda:InvokeFunction` limited to calls made through that URL.
+- **The state lock works.** Merging while the PR's plan was still running started a second run, which failed to get the state lock. Nothing was harmed. I re-ran it, then added a `concurrency` group so runs queue instead.
+- **Bedrock access has layers.** The newest Claude model was blocked at the account level ("not available for this account"), so I used Claude Haiku 4.5 instead. Haiku 4.5 then failed in the Lambda with "use case details have not been submitted," even though one laptop call had worked. `aws bedrock get-use-case-for-model-access` showed the account's one-time Anthropic form was never filed. After submitting it, calls worked intermittently for a few minutes while it spread across the regions the inference profile routes to.
+- **Inference profiles need two IAM resources.** Calling `us.anthropic...` checks permission on the inference profile and on the foundation model in whichever US region it routes to.
 
 ## Author
 
