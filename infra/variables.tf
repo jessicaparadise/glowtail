@@ -7,5 +7,5 @@ variable "alert_email" {
 variable "patient_healthy" {
   description = "Set to false to make the patient's /health page fail"
   type        = bool
-  default     = false
+  default     = true
 }
