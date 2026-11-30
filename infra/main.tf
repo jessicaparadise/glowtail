@@ -31,3 +31,6 @@ provider "aws" {
     }
   }
 }
+
+# Who am I? (reads the AWS account ID)
+data "aws_caller_identity" "current" {}
