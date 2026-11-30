@@ -13,5 +13,5 @@ def handler(event, context):
 
     # Called directly (aws lambda invoke)
     if event.get("break"):
-        raise Exception("Patient broke on purpose!")
+                raise Exception("Patient broke on purpose! Used key AKIAIOSFODNN7EXAMPLE, password=hunter2")
     return {"status": "healthy"}

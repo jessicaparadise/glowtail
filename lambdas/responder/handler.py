@@ -1,16 +1,62 @@
 import json
 import os
+import re
 import time
 
 import boto3
+from botocore.config import Config
 
 logs = boto3.client("logs")
 route53 = boto3.client("route53")
 sns = boto3.client("sns")
+bedrock = boto3.client(
+    "bedrock-runtime",
+    config=Config(
+        connect_timeout=3,
+        read_timeout=10,
+        retries={"max_attempts": 2, "mode": "standard"},
+    ),
+)
 
 TOPIC_ARN = os.environ["TOPIC_ARN"]
 LOOKBACK_MINUTES = 10
+MODEL_ID = os.environ["MODEL_ID"]
 
+SECRET_PATTERNS = [
+    (re.compile(r"\b(AKIA|ASIA)[A-Z0-9]{16}\b"), "[REDACTED_AWS_KEY]"),
+    (
+        re.compile(r"(?i)(secret|password|passwd|token|api[_-]?key)(\s*[=:]\s*)\S+"),
+        r"\1\2[REDACTED]",
+    ),
+    (re.compile(r"(?i)bearer\s+[a-z0-9._\-]+"), "Bearer [REDACTED]"),
+    (re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+"), "[REDACTED_EMAIL]"),
+]
+
+PROMPT = """You are an on-call assistant. An AWS alarm just fired.
+Using only the evidence below, reply in plain English with three short lines:
+What broke:
+Likely cause:
+Where to look first:
+If the evidence is not enough to tell, say so. Do not invent details.
+
+{context}"""
+
+
+def scrub(text):
+    for pattern, replacement in SECRET_PATTERNS:
+        text = pattern.sub(replacement, text)
+    return text
+
+
+def ask_claude(context):
+    response = bedrock.converse(
+        modelId=MODEL_ID,
+        messages=[
+            {"role": "user", "content": [{"text": PROMPT.format(context=context)}]}
+        ],
+        inferenceConfig={"maxTokens": 300, "temperature": 0},
+    )
+    return response["output"]["message"]["content"][0]["text"].strip()
 
 def get_dimensions(event):
     metrics = event["detail"]["configuration"]["metrics"]
@@ -67,14 +113,21 @@ def handler(event, context):
     reason = detail["state"]["reason"]
     watching, evidence_title, lines = gather_evidence(event)
 
-    evidence = "\n\n".join(lines) if lines else "Nothing found."
-
-    message = (
+    evidence = scrub("\n\n".join(lines)) if lines else "Nothing found."
+    report = (
         f"Alarm: {alarm_name}\n"
         f"{watching}\n"
         f"Why: {reason}\n\n"
-        f"{evidence_title}:\n\n{evidence}\n"
+        f"{evidence_title}:\n\n{evidence}"
     )
+
+    try:
+        summary = ask_claude(report)
+    except Exception as error:
+        print(f"Claude summary failed, sending raw evidence only: {error}")
+        summary = "(Claude's summary is unavailable. Raw evidence below.)"
+
+    message = f"Claude's summary:\n{summary}\n\n-----\n\n{report}\n"
 
     sns.publish(
         TopicArn=TOPIC_ARN,
