@@ -1,4 +1,4 @@
-# The rule: listen for the patient's alarm going into ALARM
+# The rule: listen for any patient alarm going into ALARM
 resource "aws_cloudwatch_event_rule" "alarm_fired" {
   name        = "glowtail-alarm-fired"
   description = "Wake the responder when a Glowtail alarm goes into ALARM"
@@ -6,7 +6,10 @@ resource "aws_cloudwatch_event_rule" "alarm_fired" {
   event_pattern = jsonencode({
     source        = ["aws.cloudwatch"]
     "detail-type" = ["CloudWatch Alarm State Change"]
-    resources     = [aws_cloudwatch_metric_alarm.patient_errors.arn]
+    resources = [
+      aws_cloudwatch_metric_alarm.patient_errors.arn,
+      aws_cloudwatch_metric_alarm.patient_health.arn,
+    ]
     detail = {
       state = {
         value = ["ALARM"]

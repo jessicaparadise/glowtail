@@ -56,6 +56,11 @@ data "aws_iam_policy_document" "responder_permissions" {
     actions   = ["sns:Publish"]
     resources = [aws_sns_topic.alerts.arn]
   }
+
+  statement {
+    actions   = ["route53:GetHealthCheckLastFailureReason"]
+    resources = ["arn:aws:route53:::healthcheck/${aws_route53_health_check.patient.id}"]
+  }
 }
 
 resource "aws_iam_role_policy" "responder" {
