@@ -4,7 +4,7 @@
 
 It catches trouble two ways: from **inside** (the code throws an error) and from **outside** (a Route 53 health check can't reach the app, the way a real user would notice).
 
-> **Status:** ✅ Working end to end. Break the patient from the inside or the outside, and a scrubbed, Claude-written incident summary lands in my inbox within about two minutes. Still to do: measure the cost per incident and record a demo. See [Progress](#progress).
+> **Status:** ✅ Working end to end. Break the patient from the inside or the outside, and a scrubbed, Claude-written incident summary lands in my inbox within about two minutes. Measured cost: about a tenth of a cent per incident. See [Progress](#progress).
 
 ## Why Glowtail?
 
@@ -85,8 +85,10 @@ The patient's `/health` page starts returning 500 without ever throwing an error
 - [x] Short timeout with one retry, and a fallback to raw evidence if Bedrock fails
 - [x] Pipeline runs queue instead of colliding on the state lock
 
+**Phase 6: Cost** ✅
+- [x] Measured real Bedrock token use from CloudWatch metrics and priced each incident
+
 **Still to do**
-- [ ] Measure the cost per incident
 - [ ] Record a short demo
 
 ## Repo layout
@@ -131,7 +133,18 @@ glowtail/
 
 ## Cost
 
-Glowtail is built to run cheap. Almost everything is serverless and only runs when an alarm fires. The one exception is the Route 53 health check, which has a small monthly fee, so it gets destroyed with Terraform between demos. The rough cost per incident (including the Claude call) will be listed here once measured.
+Measured, not guessed: Bedrock reports token use to CloudWatch (`AWS/Bedrock` `InputTokenCount` and `OutputTokenCount`), so I pulled the real numbers after testing.
+
+All Claude calls during testing, including the incident summary and two test prompts, used 260 input and 180 output tokens in total. At $1 per million input tokens and $5 per million output tokens for Claude Haiku 4.5 (US profile), that is about **$0.0012**, so even a single incident's Claude call costs no more than about a tenth of a cent.
+
+| Cost | Amount |
+| --- | --- |
+| Per incident (Claude, Lambda, EventBridge, SNS email) | about **$0.001** |
+| 1,000 incidents | about **$1** |
+| Fixed monthly: Route 53 health check | about $1.50 to $2.75 |
+| Fixed monthly: two CloudWatch alarms | about $0.20 |
+
+**The takeaway:** the AI step rounds to zero. The always-on Route 53 health check is the biggest cost, more than a thousand incidents would be. I keep it running because it is real monitoring at about $2 a month, well inside the account's $10 budget alert.
 
 ## What I learned
 
@@ -149,6 +162,7 @@ Glowtail is built to run cheap. Almost everything is serverless and only runs wh
 - **Public Lambda URLs need two permissions.** `lambda:InvokeFunctionUrl` to use the URL, and `lambda:InvokeFunction` limited to calls made through that URL.
 - **The state lock works.** Merging while the PR's plan was still running started a second run, which failed to get the state lock. Nothing was harmed. I re-ran it, then added a `concurrency` group so runs queue instead.
 - **Bedrock access has layers.** The newest Claude model was blocked at the account level ("not available for this account"), so I used Claude Haiku 4.5 instead. Haiku 4.5 then failed in the Lambda with "use case details have not been submitted," even though one laptop call had worked. `aws bedrock get-use-case-for-model-access` showed the account's one-time Anthropic form was never filed. After submitting it, calls worked intermittently for a few minutes while it spread across the regions the inference profile routes to.
+- **Measure the cost.** CloudWatch already had Bedrock's token counts. The AI call turned out to be the cheapest part of the system; the always-on health check costs more than a thousand incidents.
 - **Inference profiles need two IAM resources.** Calling `us.anthropic...` checks permission on the inference profile and on the foundation model in whichever US region it routes to.
 
 ## Author
