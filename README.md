@@ -169,7 +169,7 @@ All Claude calls during testing, including the incident summary and two test pro
 
 **Jessica Paradise**
 
-Cloud Support Engineer · AWS Certified Solutions Architect – Associate · AWS Certified Developer – Associate
+Aspiring Cloud Support Engineer · AWS Certified Solutions Architect – Associate · AWS Certified Developer – Associate
 
 - Website: [jessicaparadise.com](https://jessicaparadise.com)
 - GitHub: [@jessicaparadise](https://github.com/jessicaparadise)
